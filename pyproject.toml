@@ -1,0 +1,56 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "calibration"
+version = "2.0.0"
+description = "Temperature scaling, histogram binning, and calibration metrics for deep neural networks"
+readme = "README.md"
+requires-python = ">=3.10"
+authors = [
+    { name = "Nicholas Kashani Motlagh", email = "kashanimotlagh.1@osu.edu" },
+    { name = "Tong Liang", email = "liang.693@osu.edu" },
+    { name = "Aswathnarayan Radhakrishnan" },
+    { name = "Jim Davis" },
+]
+keywords = ["calibration", "temperature-scaling", "histogram-binning", "deep-learning"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = [
+    "torch>=1.8",
+    "numpy",
+]
+
+[project.optional-dependencies]
+plot = ["matplotlib"]
+examples = ["torchvision", "matplotlib"]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.6.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/nmotlagh/calibration/tree/codex/modernize-calibration-20260830"
+Repository = "https://github.com/nmotlagh/calibration"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/calibration"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I"]
+ignore = ["E501"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
