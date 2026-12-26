@@ -70,11 +70,6 @@ class HistogramBinning(nn.Module):
             val_loader: Validation-set data loader.
             verbose: Print progress messages.
         """
-        bin_edges = torch.linspace(0, 1, self.n_bins + 1, device=self.device)
-        self.bin_lowers = bin_edges[:-1]
-        self.bin_uppers = bin_edges[1:]
-        self.histogram = -1.0 * torch.ones([self.n_bins], device=self.device)
-
         logits_list: list[Tensor] = []
         labels_list: list[Tensor] = []
         with torch.no_grad():
@@ -88,17 +83,7 @@ class HistogramBinning(nn.Module):
             logits = torch.cat(logits_list).to(self.device)
             labels = torch.cat(labels_list).to(self.device)
 
-            softmaxes = F.softmax(logits, dim=1)
-            confidences, predictions = torch.max(softmaxes, 1)
-            accuracies = predictions.eq(labels)
-
-            for i, (bin_lower, bin_upper) in enumerate(zip(self.bin_lowers, self.bin_uppers)):
-                in_bin = confidences.gt(bin_lower.item()) * confidences.le(bin_upper.item())
-                prop_in_bin = in_bin.float().mean()
-                if prop_in_bin.item() > 0:
-                    self.histogram[i] = accuracies[in_bin].float().mean().squeeze()
-                if verbose:
-                    print(f"estimating {i + 1}/{self.n_bins} bin of the histogram")
+            self._fit_histogram(logits, labels, verbose)
 
     def histogram_binning_from_logits(self, logits: Tensor, labels: Tensor) -> None:
         """Learn the histogram directly from pre-computed logits and labels.
@@ -107,22 +92,31 @@ class HistogramBinning(nn.Module):
             logits: ``(N, C)`` validation logits.
             labels: ``(N,)`` validation labels.
         """
-        logits = logits.to(self.device)
-        labels = labels.to(self.device)
-        bin_edges = torch.linspace(0, 1, self.n_bins + 1, device=self.device)
+        self._fit_histogram(logits.to(self.device), labels.to(self.device), verbose=False)
+
+    def _bin_indices(self, scores: Tensor) -> Tensor:
+        # Right-closed bins match ECE. The first bin also accepts a query of zero.
+        return torch.bucketize(scores.to(self.device), self.bin_uppers[:-1], right=False)
+
+    def _fit_histogram(self, logits: Tensor, labels: Tensor, verbose: bool) -> None:
+        softmaxes = F.softmax(logits, dim=1)
+        confidences, predictions = torch.max(softmaxes, 1)
+        if not torch.isfinite(confidences).all():
+            raise ValueError("validation confidences must be finite")
+        accuracies = predictions.eq(labels)
+
+        bin_edges = torch.linspace(0, 1, self.n_bins + 1, device=self.device, dtype=logits.dtype)
         self.bin_lowers = bin_edges[:-1]
         self.bin_uppers = bin_edges[1:]
         self.histogram = -1.0 * torch.ones([self.n_bins], device=self.device)
 
-        softmaxes = F.softmax(logits, dim=1)
-        confidences, predictions = torch.max(softmaxes, 1)
-        accuracies = predictions.eq(labels)
-
-        for i, (bin_lower, bin_upper) in enumerate(zip(self.bin_lowers, self.bin_uppers)):
-            in_bin = confidences.gt(bin_lower.item()) * confidences.le(bin_upper.item())
-            prop_in_bin = in_bin.float().mean()
-            if prop_in_bin.item() > 0:
-                self.histogram[i] = accuracies[in_bin].float().mean().squeeze()
+        indices = self._bin_indices(confidences)
+        for i in range(self.n_bins):
+            in_bin = indices == i
+            if in_bin.any():
+                self.histogram[i] = accuracies[in_bin].float().mean()
+            if verbose:
+                print(f"estimating {i + 1}/{self.n_bins} bin of the histogram")
 
     def get_posterior(self, sm_query: Tensor) -> tuple[Tensor, int]:
         """Look up the calibrated posterior for a single softmax score.
@@ -138,12 +132,10 @@ class HistogramBinning(nn.Module):
             ValueError: If *sm_query* is outside ``[0, 1]``.
         """
         query_value = float(sm_query.detach().item())
-        if query_value < 0.0 or query_value > 1.0:
-            raise ValueError(f"incorrect softmax query input: {query_value:.2f} exceeding range of (0,1)")
+        if not 0.0 <= query_value <= 1.0:
+            raise ValueError(f"softmax query must be in [0, 1], got {query_value}")
 
-        hist_query = torch.histc(sm_query, bins=self.n_bins, min=0.0, max=1.0)
-        idx = torch.where(hist_query != 0)[0]
-        res = self.histogram[idx][0]
+        res = self.histogram[self._bin_indices(sm_query.reshape(()))]
 
         if float(res.detach().item()) == -1.0:
             return (sm_query, 0)

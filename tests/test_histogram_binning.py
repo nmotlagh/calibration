@@ -1,7 +1,47 @@
 import pytest
 import torch
+from torch.utils.data import DataLoader, TensorDataset
 
 from calibration import HistogramBinning, histogram_binning_calibrate
+
+
+@pytest.mark.parametrize("via_loader", [False, True])
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+def test_fit_and_lookup_share_right_closed_bins(via_loader, dtype):
+    # A tie predicts class 0 at exactly 0.5. The adjacent bin has opposite accuracy.
+    logits = torch.tensor([[0.0, 0.0], [2.0, 0.0]], dtype=dtype)
+    labels = torch.tensor([0, 1])
+    model = HistogramBinning(n_bins=2)
+    if via_loader:
+        model.histogram_binning(DataLoader(TensorDataset(logits, labels), batch_size=1))
+    else:
+        model.histogram_binning_from_logits(logits, labels)
+
+    edge = logits.new_tensor(0.5)
+    above = torch.nextafter(edge, logits.new_tensor(1.0))
+    for query, expected in [(logits.new_tensor(0.0), 1), (edge, 1), (above, 0), (logits.new_tensor(1.0), 0)]:
+        posterior, valid = model.get_posterior(query)
+        assert valid == 1
+        assert posterior.item() == expected
+    output, flags, _ = model(logits)
+    torch.testing.assert_close(output[:, 0], logits.new_tensor([1.0, 0.0]))
+    assert flags.tolist() == [1.0, 1.0]
+
+
+def test_nan_is_not_a_valid_posterior_query():
+    model = HistogramBinning(n_bins=2)
+    model.histogram_binning_from_logits(torch.zeros(1, 2), torch.zeros(1, dtype=torch.long))
+    with pytest.raises(ValueError):
+        model.get_posterior(torch.tensor(float("nan")))
+
+
+def test_nonfinite_confidence_cannot_contaminate_last_bin():
+    model = HistogramBinning(n_bins=2)
+    model.histogram_binning_from_logits(torch.tensor([[1.0, 0.0]]), torch.tensor([0]))
+    with pytest.raises(ValueError, match="finite"):
+        model.histogram_binning_from_logits(torch.tensor([[float("nan"), 0.0]]), torch.tensor([0]))
+    posterior, valid = model.get_posterior(torch.tensor(0.75))
+    assert valid == 1 and posterior.item() == 1.0
 
 
 def test_calibrate_shapes_and_ranges(logits_labels):

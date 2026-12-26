@@ -124,15 +124,13 @@ class ModelWithTemperature(nn.Module):
 
         Args:
             valid_loader: Validation-set data loader.
-            t_vals: Temperature values for grid search.
+            t_vals: Grid candidates. Defaults to 0.5, 1.0 and 2.0.
             lrs: Learning rates for learned temperature scaling.
             num_iters: Max iterations for learned temperature scaling.
 
         Returns:
             The optimal temperature (scalar or per-class tensor).
         """
-        if t_vals is None:
-            t_vals = [1.0]
         if lrs is None:
             lrs = [0.01]
         if num_iters is None:
@@ -232,7 +230,7 @@ class ModelWithTemperature(nn.Module):
                     print(f"Optimal temperature: {optim_temps[-1].data.item():.3f}")
                     print("After temperature - NLL: %.3f, ECE: %.3f" % (best_nll, best_ece))
 
-            self.temperature = torch.tensor(optim_temps).data.to(self.device)
+            self.temperature = torch.cat(optim_temps).detach()
 
         else:
             optim_temp = nn.Parameter(torch.ones((1), device=self.device, requires_grad=True) * 1.0)
@@ -286,7 +284,7 @@ class ModelWithTemperature(nn.Module):
         Args:
             all_logits: ``(N, C)`` validation logits.
             all_labels: ``(N,)`` validation labels.
-            t_vals: Temperature values to try.
+            t_vals: Grid candidates. Defaults to 0.5, 1.0 and 2.0.
 
         Returns:
             Optimal temperature (scalar or per-class tensor).
@@ -435,7 +433,7 @@ def find_temperature(
         strategy: ``"learn"`` or ``"grid"``.
         per_class: Find a temperature per predicted class. Apply the returned
             vector with :func:`temperature_scale` using ``per_class=True``.
-        t_vals: Temperature values for grid search.
+        t_vals: Grid candidates. Defaults to 0.5, 1.0 and 2.0.
         lrs: Learning rates for learned temperature scaling.
         num_iters: Max iterations for learned temperature scaling.
         n_bins: Number of bins for ECE.
