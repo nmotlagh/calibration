@@ -16,6 +16,20 @@ from calibration import (
 GRID = [0.25, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0]
 
 
+@pytest.mark.parametrize("per_class", [False, True])
+@pytest.mark.parametrize("correct, expected", [(True, 0.5), (False, 2.0)])
+def test_default_grid_matches_functional_search(per_class, correct, expected):
+    logits = torch.tensor([[2.0, 0.0], [0.0, 2.0]])
+    labels = torch.tensor([0, 1] if correct else [1, 0])
+    loader = DataLoader(TensorDataset(logits, labels), batch_size=1)
+    wrapper = ModelWithTemperature(strategy="grid", per_class=per_class)
+    result = wrapper.set_temperature(loader)
+    torch.testing.assert_close(result, torch.full_like(result, expected))
+    torch.testing.assert_close(result, find_temperature(logits, labels, per_class=per_class))
+    # An explicit identity-only search still opts out of calibration.
+    torch.testing.assert_close(wrapper.set_temperature(loader, t_vals=[1.0]), torch.ones_like(result))
+
+
 def test_temperature_scale_divides_logits(logits_labels):
     logits, _ = logits_labels
     scaled = temperature_scale(logits, 2.0)
